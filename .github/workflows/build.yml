@@ -25,6 +25,10 @@ jobs:
       - name: Build Debug APK
         env:
           YANDEX_SALT: ${{ secrets.YANDEX_SALT }}
+          YANDEX_DEVICE_SECRET: ${{ secrets.YANDEX_DEVICE_SECRET }}
+          YANDEX_ANDROID_SIGN_KEY: ${{ secrets.YANDEX_ANDROID_SIGN_KEY }}
+          YANDEX_DESKTOP_SIGN_KEY: ${{ secrets.YANDEX_DESKTOP_SIGN_KEY }}
+          YANDEX_WEB_SIGN_KEY: ${{ secrets.YANDEX_WEB_SIGN_KEY }}
         run: ./gradlew :app:assembleDebug --no-daemon
 
       - name: Upload APK
