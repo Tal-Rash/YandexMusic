@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Debug APK
+    name: Build Sergey & Sasha APKs
     runs-on: ubuntu-latest
 
     steps:
@@ -20,20 +20,118 @@ jobs:
           distribution: 'temurin'
           cache: gradle
 
+      # Восстанавливаем постоянный debug.keystore, чтобы обновления всегда ставились поверх
+      - name: Restore Debug Keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p "$HOME/.android"
+          printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
+
+      # Устанавливаем Pillow для генерации растровых иконок из мастер-изображения
+      - name: Install Pillow
+        run: python3 -m pip install --quiet pillow
+
       - run: chmod +x gradlew
 
-      - name: Build Debug APK
+      # Готовим скрипт подмены иконки и applicationId
+      - name: Prepare icon & package patcher
+        run: |
+          cat << 'EOF' > /tmp/patch_app.py
+          import base64
+          import io
+          import os
+          import re
+          import sys
+          from PIL import Image, ImageDraw
+
+          app_id = sys.argv[1]
+          icon_b64 = os.environ["ICON_B64"]
+          res_dir = "app/src/main/res"
+
+          # Декодируем мастер-изображение 432x432
+          master = Image.open(io.BytesIO(base64.b64decode(icon_b64))).convert("RGBA")
+          if master.size != (432, 432):
+              master = master.resize((432, 432), Image.Resampling.LANCZOS)
+
+          # Сохраняем передний слой адаптивной иконки
+          master.save(os.path.join(res_dir, "drawable-nodpi", "ic_launcher_foreground.png"), "PNG")
+
+          # Вырезаем центральную видимую зону 288x288 для legacy-иконок
+          safe = master.crop((72, 72, 360, 360))
+          densities = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          for folder, size in densities.items():
+              out_dir = os.path.join(res_dir, folder)
+              sq = safe.resize((size, size), Image.Resampling.LANCZOS)
+              sq.save(os.path.join(out_dir, "ic_launcher.png"), "PNG")
+
+              # Круглая маска со сглаживанием (рисуем в 4x разрешении и уменьшаем)
+              mask_big = Image.new("L", (size * 4, size * 4), 0)
+              ImageDraw.Draw(mask_big).ellipse((0, 0, size * 4 - 1, size * 4 - 1), fill=255)
+              mask = mask_big.resize((size, size), Image.Resampling.LANCZOS)
+              rd = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+              rd.paste(sq, (0, 0), mask)
+              rd.save(os.path.join(out_dir, "ic_launcher_round.png"), "PNG")
+
+          # Убираем монохромный слой адаптивной иконки и задаём тёмный фон
+          for rel in ("mipmap-anydpi-v26/ic_launcher.xml", "mipmap-anydpi-v26/ic_launcher_round.xml"):
+              p = os.path.join(res_dir, rel)
+              txt = open(p, encoding="utf-8").read()
+              txt = re.sub(r'\r?\n\s*<monochrome\b[^>]*/?>', '', txt)
+              open(p, "w", encoding="utf-8").write(txt)
+
+          bg_path = os.path.join(res_dir, "drawable/ic_launcher_background.xml")
+          bg_txt = open(bg_path, encoding="utf-8").read()
+          bg_txt = re.sub(r'android:fillColor="[^"]+"', 'android:fillColor="#FF0D2416"', bg_txt)
+          open(bg_path, "w", encoding="utf-8").write(bg_txt)
+
+          # Подменяем applicationId в app/build.gradle.kts
+          gradle_path = "app/build.gradle.kts"
+          g_txt = open(gradle_path, encoding="utf-8").read()
+          g_txt = re.sub(r'applicationId\s*=\s*"[^"]+"', f'applicationId = "{app_id}"', g_txt)
+          open(gradle_path, "w", encoding="utf-8").write(g_txt)
+          print(f"Patched successfully for {app_id}")
+          EOF
+          mkdir -p dist
+
+      # Сборка 1: Яндекс_Сергей.apk (ru.yandex.music)
+      - name: Build Sergey APK
         env:
+          ICON_B64: ${{ secrets.SERGEY_ICON_BASE64 }}
           YANDEX_SALT: ${{ secrets.YANDEX_SALT }}
           YANDEX_DEVICE_SECRET: ${{ secrets.YANDEX_DEVICE_SECRET }}
           YANDEX_ANDROID_SIGN_KEY: ${{ secrets.YANDEX_ANDROID_SIGN_KEY }}
           YANDEX_DESKTOP_SIGN_KEY: ${{ secrets.YANDEX_DESKTOP_SIGN_KEY }}
           YANDEX_WEB_SIGN_KEY: ${{ secrets.YANDEX_WEB_SIGN_KEY }}
-        run: ./gradlew :app:assembleDebug --no-daemon
+        run: |
+          python3 /tmp/patch_app.py "ru.yandex.music"
+          ./gradlew :app:assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/Яндекс_Сергей.apk"
 
-      - name: Upload APK
+      # Сборка 2: Яндекс_Саша.apk (ru.yandex.music.sasha)
+      - name: Build Sasha APK
+        env:
+          ICON_B64: ${{ secrets.SASHA_ICON_BASE64 }}
+          YANDEX_SALT: ${{ secrets.YANDEX_SALT }}
+          YANDEX_DEVICE_SECRET: ${{ secrets.YANDEX_DEVICE_SECRET }}
+          YANDEX_ANDROID_SIGN_KEY: ${{ secrets.YANDEX_ANDROID_SIGN_KEY }}
+          YANDEX_DESKTOP_SIGN_KEY: ${{ secrets.YANDEX_DESKTOP_SIGN_KEY }}
+          YANDEX_WEB_SIGN_KEY: ${{ secrets.YANDEX_WEB_SIGN_KEY }}
+        run: |
+          python3 /tmp/patch_app.py "ru.yandex.music.sasha"
+          ./gradlew :app:assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/Яндекс_Саша.apk"
+
+      # Загружаем оба готовых APK в артефакты сборки
+      - name: Upload APKs
         uses: actions/upload-artifact@v7
         with:
-          name: YandexMusicLite-debug
-          path: app/build/outputs/apk/**/*.apk
+          name: YandexMusic-APKs
+          path: dist/*.apk
           if-no-files-found: error
